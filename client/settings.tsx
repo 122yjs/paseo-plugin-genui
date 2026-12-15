@@ -32,10 +32,18 @@ export function GenUiSettingsScreen({ theme }: PluginSurfaceProps) {
         <SettingsCard>
           <SettingsSwitch
             label="Automatically teach new agents Generative UI"
-            hint="Appends the 86-component ```ui and ```app reference to new agents' system prompt on creation."
+            hint="Appends the slim 40-component ```ui reference to new interactive agents' system prompt."
             value={values.autoInstructions}
             onValueChange={(autoInstructions) => {
               void save({ ...values, autoInstructions }, revision);
+            }}
+          />
+          <SettingsSwitch
+            label="Ask agents to fix broken blocks"
+            hint="When a reply has ```ui blocks that show as errors, send the agent one follow-up to rewrite them. The follow-up is a new turn, so the chat shows as unread again when it ends."
+            value={values.autoRepair}
+            onValueChange={(autoRepair) => {
+              void save({ ...values, autoRepair }, revision);
             }}
           />
         </SettingsCard>

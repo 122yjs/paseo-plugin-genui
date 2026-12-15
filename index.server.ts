@@ -1,5 +1,5 @@
 import { mkdir } from "node:fs/promises";
-import type { PluginServerContext } from "@getpaseo/plugin/server";
+import type { PluginBeforeRequests, PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { checkSpec, renderReplyMarkdown, repairRequest, REPAIR_MARKER } from "./shared/fallback";
 import { buildFullInstructions, GENUI_MARKER } from "./shared/instructions";
 import {
@@ -54,8 +54,49 @@ import {
   readProjectPullRequest,
   readProjectThreads,
 } from "./server/project";
-import { renderUiTool } from "./server/render-tool";
 import { createWebLookups } from "./server/web/lookups";
+
+const GENUI_PROMPT_METADATA_KEY = "genuiPrompt";
+
+type AgentCreateRequest = PluginBeforeRequests["agent.create"] & {
+  config: PluginBeforeRequests["agent.create"]["config"] & {
+    background?: boolean;
+    parentAgentId?: string | null;
+  };
+  metadata?: Record<string, unknown>;
+  background?: boolean;
+  parentAgentId?: string | null;
+};
+
+type SessionOpenRequest = PluginBeforeRequests["agent.session_open"] & {
+  background?: boolean;
+  metadata?: Readonly<Record<string, unknown>>;
+  capabilities?: { appendSystemPrompt?: boolean };
+  appendSystemPrompt?: string[];
+};
+
+function isExcludedCreateRequest(request: AgentCreateRequest): boolean {
+  return Boolean(
+    request.config.internal ||
+      request.config.background ||
+      request.config.parentAgentId ||
+      request.background ||
+      request.parentAgentId,
+  );
+}
+
+async function isExcludedSessionAgent(
+  request: SessionOpenRequest,
+  paseo: PluginHandlerContext["paseo"],
+): Promise<boolean> {
+  if (request.purpose !== "interactive" || request.background) return true;
+  const ref = paseo.agents.ref(request.agentId);
+  const snapshot = (ref.current() ?? (await ref.refresh().catch(() => null))?.agent) as
+    | { parentAgentId?: string | null; background?: boolean; internal?: boolean }
+    | null
+    | undefined;
+  return Boolean(snapshot?.parentAgentId || snapshot?.background || snapshot?.internal);
+}
 
 const DEFAULT_DEMO_SPEC = `$seats = 10
 $plan = "Pro"
@@ -95,12 +136,24 @@ export default function contribute(server: PluginServerContext) {
   };
 
   server.before("agent.create", async ({ request }) => {
+    const req = request as AgentCreateRequest;
+    if (isExcludedCreateRequest(req)) return;
     const current = await settings.read();
     if (current.status === "ready" && !current.values.autoInstructions) return;
-    const webOn = current.status === "ready" ? current.values.webLookups : true;
-    const extraFolders = current.status === "ready" ? parseFolders(current.values.extraFolders) : [];
     const existing = request.config.systemPrompt ?? "";
     if (existing.includes(GENUI_MARKER)) return;
+    // Paseo 0.17+ passes `metadata` on agent.create.before and supports launch-time
+    // `appendSystemPrompt` on agent.session_open, where parentAgentId, background,
+    // and purpose can be checked. Mark new interactive candidates here so existing
+    // agents that already have GENUI_MARKER in config.systemPrompt are not doubled.
+    if ("metadata" in req && req.metadata !== undefined) {
+      return {
+        ...request,
+        metadata: { ...req.metadata, [GENUI_PROMPT_METADATA_KEY]: "open" },
+      } as typeof request;
+    }
+    const webOn = current.status === "ready" ? current.values.webLookups : true;
+    const extraFolders = current.status === "ready" ? parseFolders(current.values.extraFolders) : [];
     return {
       ...request,
       config: {
@@ -110,12 +163,13 @@ export default function contribute(server: PluginServerContext) {
     };
   });
 
-  // A ```ui block that fails shows the user an error box. Send the errors back so the
-  // agent rewrites the block; one attempt per user message, so a failed fix cannot loop.
+  // A ```ui block that fails shows the user an error box. When autoRepair is enabled,
+  // send the errors back so the agent rewrites the block (at most once per user message).
   server.on("agent.turn_ended", async (event, { paseo }) => {
-    if (event.outcome.kind !== "completed" || event.agent.parentAgentId) return;
+    const agentMeta = event.agent as typeof event.agent & { background?: boolean };
+    if (event.outcome.kind !== "completed" || event.agent.parentAgentId || agentMeta.background) return;
     const current = await settings.read();
-    if (current.status === "ready" && !current.values.autoInstructions) return;
+    if (current.status !== "ready" || !current.values.autoInstructions || !current.values.autoRepair) return;
     const agent = paseo.agents.ref(event.agent.id);
     const page = await agent.timeline.refetch({ direction: "tail", limit: 40 });
     if (page.error) return;
@@ -130,26 +184,33 @@ export default function contribute(server: PluginServerContext) {
     if (request !== null) await agent.send(request);
   });
 
-  // render_ui only reads files the plugin may already read and adds UI to the chat, so it needs no prompt.
-  server.on("agent.permission_requested", async ({ agent, request }, { paseo }) => {
-    if (!/^(mcp__paseo__|paseo\.)render_ui$/.test(request.name)) return;
-    await paseo.agents.ref(agent.id).respondToPermission({ requestId: request.id, response: { behavior: "allow" } });
-  });
-
-  server.before("agent.session_open", async ({ request }) => {
-    const current = await settings.read();
-    const renderTool = current.status !== "ready" || current.values.autoInstructions;
+  server.before("agent.session_open", async ({ request }, { paseo }) => {
     const storageDir = agentStorageDir(request.agentId);
     await mkdir(storageDir, { recursive: true }).catch(() => undefined);
+    const openReq = request as SessionOpenRequest;
+    let appendSystemPrompt: string[] | undefined;
+    if (
+      openReq.metadata?.[GENUI_PROMPT_METADATA_KEY] === "open" &&
+      openReq.capabilities?.appendSystemPrompt !== false &&
+      openReq.provider !== "zcode" &&
+      !(await isExcludedSessionAgent(openReq, paseo))
+    ) {
+      const current = await settings.read();
+      if (current.status !== "ready" || current.values.autoInstructions) {
+        const webOn = current.status === "ready" ? current.values.webLookups : true;
+        const extraFolders = current.status === "ready" ? parseFolders(current.values.extraFolders) : [];
+        appendSystemPrompt = [...(openReq.appendSystemPrompt ?? []), buildFullInstructions(webOn, extraFolders)];
+      }
+    }
     return {
       ...request,
-      tools: renderTool ? [...request.tools, renderUiTool] : request.tools,
+      ...(appendSystemPrompt ? { appendSystemPrompt } : {}),
       env: {
         ...request.env,
         BB_THREAD_STORAGE: storageDir,
         PASEO_THREAD_STORAGE: storageDir,
       },
-    };
+    } as typeof request;
   });
 
   server.handle(loadDataRpc, ({ agentId, path, raw }, { paseo }) =>
