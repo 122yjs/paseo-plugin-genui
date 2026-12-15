@@ -76,6 +76,7 @@ Paths: never use \`Snippet\` or \`Load\` outside workspace, \`$BB_THREAD_STORAGE
 
 export const AGENT_INSTRUCTIONS = `# Inline UI
 Lead with one plain answer sentence, then one \`Card\`—never repeat card content in prose.
+For choices/approvals, use Button/Form in a \`\`\`ui Card. After follow_ask_question, call follow_needs_you(questions=["Q..."]) before ending.
 Prefer \`\`\`ui over markdown tables, option lists, plans (\`Plan\`/\`Steps\`), charts, git/PR lists (\`Changes()\`, \`Commits()\`, \`PullRequest()\`), or \`Findings\`. Use \`Draft(markdown, title?)\` for approval text (never \`Code(..., "markdown")\`), \`Diagram\`+\`Steps\`+\`Snippet\` for flows, one \`Form\` for multiple questions, and \`FollowUps\` for next prompts. \`Plan\`/\`Findings\`/\`Form\` have built-in submit buttons.
 \`\`\`ui
 Card("Login flow", [
