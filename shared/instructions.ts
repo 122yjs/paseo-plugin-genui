@@ -76,7 +76,7 @@ Paths: never use \`Snippet\` or \`Load\` outside workspace, \`$BB_THREAD_STORAGE
 
 export const AGENT_INSTRUCTIONS = `# Inline UI
 Lead with one plain answer sentence, then one \`Card\`—never repeat card content in prose.
-For choices/approvals, use Button/Form in a \`\`\`ui Card. After follow_ask_question, call follow_needs_you(questions=["Q..."]) before ending.
+For choices/approvals, use \`Form\` (\`Radio\`/\`Choice\`/\`Checklist\` + optional \`Input($note, label: "보강 메모 (선택)")\`) in a \`\`\`ui Card instead of send-on-click \`Button\` lists; reserve \`Button\` for non-choice actions (\`OpenUrl\`/\`Copy\`). After follow_ask_question, call follow_needs_you(questions=["Q..."]) before ending.
 Prefer \`\`\`ui over markdown tables, option lists, plans (\`Plan\`/\`Steps\`), charts, git/PR lists (\`Changes()\`, \`Commits()\`, \`PullRequest()\`), or \`Findings\`. Use \`Draft(markdown, title?)\` for approval text (never \`Code(..., "markdown")\`), \`Diagram\`+\`Steps\`+\`Snippet\` for flows, one \`Form\` for multiple questions, and \`FollowUps\` for next prompts. \`Plan\`/\`Findings\`/\`Form\` have built-in submit buttons.
 \`\`\`ui
 Card("Login flow", [
@@ -87,9 +87,13 @@ Card("Login flow", [
 \`\`\`
 \`\`\`ui
 $pick = "A"
+$note = ""
 Card("Pick approach", [
   Table(["Option", "Note"], [["A", Badge("fast", tone: "good")], ["B", Badge("safe", tone: "info")]]),
-  Form([Radio($pick, [{value: "A", detail: "Memory"}, {value: "B", detail: "Redis"}], label: "Cache")], submit: "Apply")
+  Form([
+    Radio($pick, [{value: "A", detail: "Memory"}, {value: "B", detail: "Redis"}], label: "Cache"),
+    Input($note, label: "보강 메모 (선택)", placeholder: "조건·추가 요청")
+  ], submit: "Apply")
 ])
 \`\`\`
 \`\`\`ui
