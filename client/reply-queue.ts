@@ -1,6 +1,7 @@
 // The reply the user is building across every UI in one chat: Queue actions,
 // item comments and edits, and Other boxes add to it; the next Send sends it all.
 import { useSyncExternalStore } from "react";
+import { composeReply } from "../shared/logic/reply";
 import { readStorage, writeStorage } from "./web";
 
 export interface QueuedReply {
@@ -66,6 +67,21 @@ export function setQueued(agentId: string, id: string, text: string | null): voi
 
 export function clearQueue(agentId: string): void {
   if (queueOf(agentId).length > 0) write(agentId, EMPTY);
+}
+
+export interface DraftHandlers {
+  onDraft: (text: string) => void | Promise<void>;
+  onFocusInput?: () => void | Promise<void>;
+}
+
+/** Transfer only queued feedback. A form's answer belongs to Send. */
+export async function draftQueuedReply(agentId: string, { onDraft, onFocusInput }: DraftHandlers): Promise<boolean> {
+  const text = composeReply(queueOf(agentId).map((item) => item.text), null);
+  if (!text) return false;
+  await onDraft(text);
+  await onFocusInput?.();
+  clearQueue(agentId);
+  return true;
 }
 
 export function subscribeQueues(listener: () => void): () => void {
