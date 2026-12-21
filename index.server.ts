@@ -1,6 +1,12 @@
 import { mkdir } from "node:fs/promises";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { checkSpec, renderReplyMarkdown, repairRequest, REPAIR_MARKER, turnReply } from "./shared/fallback";
+import {
+  canDeferInstructions,
+  DEFERRED_INSTRUCTIONS_KEY,
+  hasDeferredInstructions,
+  shouldSkipSpawnedAgent,
+} from "./shared/agent-scope";
 import { buildFullInstructions, GENUI_MARKER } from "./shared/instructions";
 
 import { GENUI_OFF_ENV, genuiOptedOut } from "./shared/opt-out";
@@ -109,10 +115,17 @@ export default function contribute(server: PluginServerContext) {
     }
     const current = await settings.read();
     if (current.status === "ready" && !current.values.autoInstructions) return;
-    const webOn = current.status === "ready" ? current.values.webLookups : true;
-    const extraFolders = current.status === "ready" ? parseFolders(current.values.extraFolders) : [];
     const existing = request.config.systemPrompt ?? "";
     if (existing.includes(GENUI_MARKER)) return;
+    // The create request has no labels, so a child agent can only be told apart when its session
+    // opens. Leave the instructions for that hook, but only on a host that will deliver them there;
+    // on an older host keep adding them now, so no agent ever loses them.
+    if (current.status === "ready" && current.values.skipSpawnedAgents && canDeferInstructions(request)) {
+      const stored = (request as { metadata?: Record<string, unknown> }).metadata;
+      return { ...request, metadata: { ...stored, [DEFERRED_INSTRUCTIONS_KEY]: true } } as unknown as typeof request;
+    }
+    const webOn = current.status === "ready" ? current.values.webLookups : true;
+    const extraFolders = current.status === "ready" ? parseFolders(current.values.extraFolders) : [];
     return {
       ...request,
       config: {
@@ -165,6 +178,16 @@ export default function contribute(server: PluginServerContext) {
     await mkdir(storageDir, { recursive: true }).catch(() => undefined);
     return {
       ...request,
+      ...(hasDeferredInstructions((request as { metadata?: Record<string, unknown> }).metadata) && renderTool &&
+        !shouldSkipSpawnedAgent(true, request.labels) ? {
+          appendSystemPrompt: [
+            ...((request as { appendSystemPrompt?: string[] }).appendSystemPrompt ?? []),
+            buildFullInstructions(
+              current.status === "ready" ? current.values.webLookups : true,
+              current.status === "ready" ? parseFolders(current.values.extraFolders) : [],
+            ),
+          ],
+        } : {}),
       tools: renderTool ? [...request.tools, renderUiTool] : request.tools,
       env: {
         ...env,
