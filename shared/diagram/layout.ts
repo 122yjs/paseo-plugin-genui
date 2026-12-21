@@ -53,6 +53,11 @@ const LANE_GAP = 26;
 
 function isWideCodePoint(cp: number): boolean {
   return (
+    // Em dash, horizontal bar and ellipsis: Chinese text writes them doubled
+    // ("——", "……") and CJK fonts draw them a full em wide.
+    cp === 0x2014 ||
+    cp === 0x2015 ||
+    cp === 0x2026 ||
     (cp >= 0x1100 && cp <= 0x11ff) ||
     (cp >= 0x3130 && cp <= 0x318f) ||
     (cp >= 0xac00 && cp <= 0xd7af) ||
@@ -75,11 +80,29 @@ export function textWidth(text: string, fontSize: number): number {
   return (wide + narrow * 0.6) * fontSize;
 }
 
+/** Horizontal padding the renderer puts around an edge label's text. */
+export const EDGE_LABEL_PADDING = 4;
+/**
+ * Room beyond the estimate. The label renders on one line, so a box that is a
+ * pixel short ends the label in an ellipsis instead of wrapping it.
+ */
+const EDGE_LABEL_SLACK = 6;
+
 export function measureEdgeLabel(label: string): { width: number; height: number } {
   return {
-    width: Math.ceil(textWidth(label, EDGE_LABEL_FONT)) + 8,
+    width: Math.ceil(textWidth(label, EDGE_LABEL_FONT)) + EDGE_LABEL_PADDING * 2 + EDGE_LABEL_SLACK,
     height: 16,
   };
+}
+
+/**
+ * How many lines the renderer lets a node's label take: every line the label
+ * was written with (`<br>` or a newline), plus one in case the font runs wider
+ * than the estimate and a line wraps. Fixing this at two cut off the third line
+ * of a three-line node.
+ */
+export function nodeLineLimit(label: string): number {
+  return label.split("\n").length + 1;
 }
 
 export function measureNode(node: FlowNode): { width: number; height: number } {

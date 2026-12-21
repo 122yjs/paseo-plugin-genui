@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { parseFlowchart } from "./flowchart";
-import { layoutFlowchart } from "./layout";
+import {
+  EDGE_LABEL_FONT,
+  EDGE_LABEL_PADDING,
+  layoutFlowchart,
+  layoutSequence,
+  measureEdgeLabel,
+  measureNode,
+  nodeLineLimit,
+  textWidth,
+} from "./layout";
 
 function draw(source: string) {
   const chart = parseFlowchart(source);
@@ -100,5 +109,115 @@ describe("flowchart lane routing", () => {
         expect(intersects, `${edge.from} -> ${edge.to}`).toBe(false);
       }
     }
+  });
+});
+
+/** Node labels render at 12px; a CJK glyph is one em wide at that size. */
+const EM = 12;
+/** The renderer pads node text by 8px on each side inside the box. */
+const NODE_TEXT_INSET = 16;
+
+const box = (label: string) => measureNode({ id: "n", label, shape: "rect" });
+/** Width the label's text gets inside its rendered box. */
+const textRoom = (label: string) => box(label).width - NODE_TEXT_INSET;
+
+describe("measureNode", () => {
+  it("gives every CJK glyph a full em", () => {
+    const line = "去掉误报、文档、风格";
+    expect(textRoom(line)).toBeGreaterThanOrEqual(line.length * EM);
+  });
+
+  it("fits Japanese, Korean and full-width punctuation and letters", () => {
+    for (const line of ["レビュー結果を確認する", "검토 결과를 확인합니다", "全角：ＡＢＣ１２３！？", "（括弧）「引用」"]) {
+      const wide = [...line].filter((ch) => ch !== " ").length;
+      expect(textRoom(line), line).toBeGreaterThanOrEqual(wide * EM);
+    }
+  });
+
+  it("counts doubled dashes and ellipses as full-width", () => {
+    const line = "中文——破折号……省略号";
+    expect(textRoom(line)).toBeGreaterThanOrEqual([...line].length * EM);
+  });
+
+  it("sizes mixed Chinese and English by each part", () => {
+    const mixed = "中英混排 Review the OCR 结果";
+    const cjk = 6;
+    const latin = [...mixed].length - cjk;
+    expect(textRoom(mixed)).toBeGreaterThanOrEqual(cjk * EM + latin * EM * 0.6);
+    // Neither all-narrow nor all-wide.
+    expect(box(mixed).width).toBeLessThan([...mixed].length * EM);
+  });
+
+  it("sizes a multi-line node by its longest line and stacks every line", () => {
+    const label = "1 分拣\n去掉误报、文档、风格\n缺陷类按根因合并";
+    const single = box("去掉误报、文档、风格");
+    const multi = box(label);
+    expect(multi.width).toBe(single.width);
+    expect(multi.height).toBe(3 * 17 + 20);
+  });
+
+  it("keeps English node sizes as they were", () => {
+    expect(box("Short")).toEqual({ width: 64, height: 37 });
+    expect(box("Review findings")).toEqual({ width: 136, height: 37 });
+    expect(box("English only: Review findings\nMerge duplicates by root cause\nAsk before closing")).toEqual({
+      width: 244,
+      height: 71,
+    });
+  });
+});
+
+describe("nodeLineLimit", () => {
+  it("lets every written line show, plus one for a wrap", () => {
+    expect(nodeLineLimit("one")).toBe(2);
+    expect(nodeLineLimit("1 分拣\n去掉误报、文档、风格\n缺陷类按根因合并")).toBe(4);
+  });
+});
+
+describe("measureEdgeLabel", () => {
+  it("leaves the text more room than its estimate after padding", () => {
+    for (const label of ["实际看到被挡住", "全角記号：（括弧）「引用」", "中英混排 mixed label", "ok"]) {
+      const room = measureEdgeLabel(label).width - EDGE_LABEL_PADDING * 2;
+      expect(room, label).toBeGreaterThan(textWidth(label, EDGE_LABEL_FONT));
+    }
+  });
+});
+
+describe("layoutFlowchart with CJK labels", () => {
+  it("fits every node of the review-flow chart", () => {
+    const chart = parseFlowchart(
+      [
+        "flowchart TD",
+        '  A["所有来源的发现<br/>OCR、内审、Copilot、人工"] --> B["1 分拣<br/>去掉误报、文档、风格<br/>缺陷类按根因合并"]',
+        '  B --> C{"2 核实<br/>会不会真的发生"}',
+        '  C -->|复现了| D{"3 值不值得改"}',
+        '  C -->|实际看到被挡住| N["不修<br/>附证据"]',
+        '  C -->|证明不了| U["没证实<br/>不修也不驳回"]',
+        '  D -->|值得| F["4 修<br/>先有会失败的用例<br/>按根因整体改"]',
+        "  D -->|不值得| N",
+      ].join("\n"),
+    );
+    const layout = layoutFlowchart(chart);
+    for (const node of layout.nodes) {
+      const lines = node.label.split("\n");
+      expect(node.height, node.id).toBeGreaterThanOrEqual(lines.length * 17);
+      for (const line of lines) {
+        expect(node.width - NODE_TEXT_INSET, `${node.id}: ${line}`).toBeGreaterThanOrEqual(textWidth(line, EM));
+      }
+    }
+    const blocked = layout.edges.find((edge) => edge.label === "实际看到被挡住");
+    expect(blocked?.labelAt?.width).toBeGreaterThan(textWidth("实际看到被挡住", EDGE_LABEL_FONT) + EDGE_LABEL_PADDING * 2);
+  });
+});
+
+describe("layoutSequence with CJK participants", () => {
+  it("widens a column to its CJK label", () => {
+    const { columns } = layoutSequence({
+      participants: [
+        { id: "a", label: "客户端", actor: false },
+        { id: "b", label: "支付网关服务器集群节点", actor: false },
+      ],
+      events: [],
+    });
+    expect(columns[1].width).toBeGreaterThanOrEqual(11 * EM);
   });
 });

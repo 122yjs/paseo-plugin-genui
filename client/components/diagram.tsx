@@ -1,13 +1,15 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, Modal, ScrollView as SheetScrollView } from "@getpaseo/plugin/client/react-native";
 import React, { useMemo, useState } from "react";
-import { LayoutChangeEvent, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { LayoutChangeEvent, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { parseFlowchart, type Flowchart, type NodeShape } from "../../shared/diagram/flowchart";
 import {
   EDGE_LABEL_FONT,
+  EDGE_LABEL_PADDING,
   SEQUENCE_MARKER_SIZE,
   layoutFlowchart,
   layoutSequence,
+  nodeLineLimit,
   type FlowLayout,
   type SequenceLayout,
   type LaidOutEdge,
@@ -54,6 +56,9 @@ export function Diagram({ props }: { props: Props }) {
   const [available, setAvailable] = useState(0);
   const [sequenceHeight, setSequenceHeight] = useState<number>();
   const [zoom, setZoom] = useState(1);
+  // Canvas text ignores the system font size (see NodeView), so the pop-out,
+  // which has no zoom of its own, scales the whole drawing by it instead.
+  const { fontScale } = useWindowDimensions();
 
   if (parsed.kind === "unsupported") {
     return (
@@ -237,15 +242,26 @@ export function Diagram({ props }: { props: Props }) {
         >
           <Modal.Content>
             <SheetScrollView horizontal>
-              <Drawing
-                parsed={parsed}
-                theme={theme}
-                details={details}
-                selectedKey={selectedDetail?.key ?? null}
-                onSelectDetail={(detail) =>
-                  setSelectedDetail((prev) => (prev?.key === detail.key ? null : detail))
-                }
-              />
+              <View style={{ width: natural.width * fontScale, height: natural.height * fontScale }}>
+                <View
+                  style={{
+                    width: natural.width,
+                    height: natural.height,
+                    transform: [{ scale: fontScale }],
+                    transformOrigin: "top left",
+                  }}
+                >
+                  <Drawing
+                    parsed={parsed}
+                    theme={theme}
+                    details={details}
+                    selectedKey={selectedDetail?.key ?? null}
+                    onSelectDetail={(detail) =>
+                      setSelectedDetail((prev) => (prev?.key === detail.key ? null : detail))
+                    }
+                  />
+                </View>
+              </View>
             </SheetScrollView>
           </Modal.Content>
         </Modal>
@@ -307,6 +323,12 @@ function radiusFor(shape: NodeShape, node: LaidOutNode): number {
   return 6;
 }
 
+/*
+ * Text on the canvas opts out of the system font size: boxes and gaps are laid
+ * out in fixed pixels from a 12px estimate, so scaled-up text wraps past its
+ * box and gets cut off. The row has its own zoom for reading it larger, and the
+ * pop-out scales the whole drawing by the system font size.
+ */
 function NodeView({
   node,
   theme,
@@ -344,7 +366,8 @@ function NodeView({
       }}
     >
       <Text
-        numberOfLines={2}
+        allowFontScaling={false}
+        numberOfLines={nodeLineLimit(node.label)}
         style={{
           color: theme.colors.foreground,
           fontSize: 12,
@@ -410,12 +433,13 @@ function EdgeView({ edge, theme, part }: { edge: LaidOutEdge; theme: PluginTheme
           }}
         >
           <Text
+            allowFontScaling={false}
             numberOfLines={1}
             style={{
               color: theme.colors.foregroundMuted,
               backgroundColor: theme.colors.surface1,
               fontSize: EDGE_LABEL_FONT,
-              paddingHorizontal: 4,
+              paddingHorizontal: EDGE_LABEL_PADDING,
             }}
           >
             {edge.label}
@@ -447,7 +471,10 @@ function SequenceView({ layout, theme }: { layout: SequenceLayout; theme: Plugin
               padding: 6,
             }}
           >
-            <Text style={{ color: foreground, fontSize: 12, fontWeight: "600", textAlign: "center" }}>
+            <Text
+              allowFontScaling={false}
+              style={{ color: foreground, fontSize: 12, fontWeight: "600", textAlign: "center" }}
+            >
               {col.label}
             </Text>
           </View>
@@ -474,11 +501,19 @@ function SequenceView({ layout, theme }: { layout: SequenceLayout; theme: Plugin
           >
             {row.kind === "note" ? (
               <View style={{ padding: 4, borderRadius: 4, backgroundColor: surface2 }}>
-                <Text style={{ color: foregroundMuted, fontSize: 11, textAlign: "center" }}>{row.text}</Text>
+                <Text
+                  allowFontScaling={false}
+                  style={{ color: foregroundMuted, fontSize: 11, textAlign: "center" }}
+                >
+                  {row.text}
+                </Text>
               </View>
             ) : (
               <>
-                <Text style={{ color: foreground, fontSize: 11, textAlign: "center", marginBottom: 4 }}>
+                <Text
+                  allowFontScaling={false}
+                  style={{ color: foreground, fontSize: 11, textAlign: "center", marginBottom: 4 }}
+                >
                   {row.text}
                 </Text>
                 <View style={{ marginLeft: row.lineLeft, width: row.lineWidth }}>
