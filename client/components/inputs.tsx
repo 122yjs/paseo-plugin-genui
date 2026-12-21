@@ -1,7 +1,8 @@
 import { Icon, TextInput } from "@getpaseo/plugin/client/react-native";
+import { ScrollView } from "../host-scroll";
 import { InlineMarkdown } from "../markdown";
 import React, { useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { formMessage } from "../../shared/core/form";
 import type { Action, Scalar, UiNode, Value } from "../../shared/core/types";
 import {
@@ -747,7 +748,7 @@ export function EditableTable({ props }: { props: Props }) {
   return (
     <View style={{ gap: 6, minWidth: 0 }}>
       <FieldLabel label={label} />
-      <ScrollView horizontal style={{ width: "100%", minWidth: 0 }}>
+      <ScrollView horizontal nestedScrollEnabled style={{ width: "100%", minWidth: 0 }}>
         <View
           style={{
             borderRadius: 8,
