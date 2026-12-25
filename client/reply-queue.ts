@@ -13,6 +13,8 @@ export interface QueuedReply {
 const EMPTY: readonly QueuedReply[] = [];
 const queues = new Map<string, readonly QueuedReply[]>();
 const listeners = new Set<() => void>();
+/** Agents with a draft transfer in flight: several cards can offer the same queue. */
+const drafting = new Set<string>();
 
 const storageKey = (agentId: string) => `genui:queue:${agentId}`;
 
@@ -76,12 +78,24 @@ export interface DraftHandlers {
 
 /** Transfer only queued feedback. A form's answer belongs to Send. */
 export async function draftQueuedReply(agentId: string, { onDraft, onFocusInput }: DraftHandlers): Promise<boolean> {
-  const text = composeReply(queueOf(agentId).map((item) => item.text), null);
+  if (drafting.has(agentId)) return false;
+  const snapshot = queueOf(agentId);
+  const text = composeReply(snapshot.map((item) => item.text), null);
   if (!text) return false;
-  await onDraft(text);
-  await onFocusInput?.();
-  clearQueue(agentId);
-  return true;
+  drafting.add(agentId);
+  try {
+    await onDraft(text);
+    // Remove before focusing, so a failed or slow focus can't insert or send these twice.
+    // By identity: entries added or replaced during the insert are new objects and stay.
+    const transferred = new Set(snapshot);
+    const current = queueOf(agentId);
+    const remaining = current.filter((item) => !transferred.has(item));
+    if (remaining.length !== current.length) write(agentId, remaining);
+    await onFocusInput?.();
+    return true;
+  } finally {
+    drafting.delete(agentId);
+  }
 }
 
 export function subscribeQueues(listener: () => void): () => void {
